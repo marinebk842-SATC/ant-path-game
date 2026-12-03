@@ -214,7 +214,7 @@ function startGame(stageIdx) {
     distance: 0, foods: 0, mode: 'choosing',
     ant: { x: 0, y: 0 }, camY: 0,
     walk: null, revealStep: -1, effects: [],
-    lastReward: null, unroll: 0
+    lastReward: null, unroll: 0, unrollPulse: 0
   };
   loadStage(G.stageIdx);
   overlay.classList.add('hidden');
@@ -236,6 +236,7 @@ function loadStage(idx) {
   G.mode = 'choosing';
   G.walk = null;
   G.effects = [];
+  G.unrollPulse = 1;
   updateHUD();
   toast(d.name + ' 스테이지 시작! 총 ' + d.len + 'cm', 1800);
   hintEl.textContent = '갈라진 길 입구를 탭하세요';
@@ -345,6 +346,7 @@ function arrive() {
   }
   G.cur = br.targetIdx;
   G.lastReward = br.reward;
+  G.unrollPulse = 1;
   G.walk = null;
   if (G.cur >= G.total || !G.steps[G.cur]) { stageClear(); return; }
   const ns = G.steps[G.cur];
@@ -409,6 +411,7 @@ function update(dt) {
   if (!G) return;
   G.effects.forEach(e => e.life -= dt * 0.9);
   G.effects = G.effects.filter(e => e.life > 0);
+  G.unrollPulse = Math.max(0, G.unrollPulse - dt * 1.15);
   if (G.mode !== 'walking') return;
   const w = G.walk;
   w.t += dt * w.speed;
@@ -449,7 +452,7 @@ function update(dt) {
   }
   const target = G.ant.y;
   G.camY += (target - G.camY) * Math.min(1, dt * 10);
-  G.unroll += dt * 12;
+  G.unroll += dt * (12 + G.unrollPulse * 70);
 }
 
 function drawPaper() {
@@ -569,27 +572,78 @@ function drawAnt(x, y, angle, scale) {
   ctx.restore();
 }
 
+function rollHeight() {
+  return 48 - clamp(G.distance / DIFFS[G.stageIdx].len, 0, 1) * 24;
+}
+
 function drawRoll() {
   const y = 4, w = paperW + 30;
   const x = centerX - w / 2;
+  const h = rollHeight();
+  const spin = G.unroll * 0.09 + (1 - G.unrollPulse) * 1.2;
   ctx.save();
-  const grad = ctx.createLinearGradient(0, y, 0, y + 46);
-  grad.addColorStop(0, '#b99b6d'); grad.addColorStop(0.45, '#f2e5c8'); grad.addColorStop(1, '#d1bb93');
+  ctx.fillStyle = '#0005';
+  ctx.beginPath(); ctx.roundRect(x, y + 3, w, h, h / 2); ctx.fill();
+  const grad = ctx.createLinearGradient(0, y, 0, y + h);
+  grad.addColorStop(0, '#a8895d'); grad.addColorStop(0.35, '#f2e5c8'); grad.addColorStop(0.75, '#e2d0a9'); grad.addColorStop(1, '#b99b6d');
   ctx.fillStyle = grad;
-  ctx.beginPath(); ctx.roundRect(x, y, w, 46, 22); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, h / 2); ctx.fill();
   ctx.strokeStyle = '#8a7050'; ctx.lineWidth = 1.4;
-  ctx.beginPath(); ctx.roundRect(x, y, w, 46, 22); ctx.stroke();
-  for (let i = 0; i < 5; i++) {
-    const off = (G.unroll * 0.06 + i * 8) % 40;
-    ctx.globalAlpha = 0.45;
-    ctx.beginPath(); ctx.ellipse(x + 22 + off, y + 23, 3 + i * 0.6, 20, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, h / 2); ctx.stroke();
+  for (let i = 0; i < 6; i++) {
+    const off = (spin * 26 + i * 10) % 54;
+    ctx.globalAlpha = 0.38;
+    ctx.beginPath(); ctx.ellipse(x + 26 + off, y + h / 2, 2.4 + i * 0.5, h * 0.42, 0, 0, Math.PI * 2); ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  ctx.fillStyle = '#7c6340';
-  ctx.beginPath(); ctx.ellipse(x + 14, y + 23, 6, 21, 0, 0, Math.PI * 2); ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(x + w - 14, y + 23, 6, 21, 0, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = '#00000022';
-  ctx.fillRect(paperLeft, y + 46, paperW, 10);
+  ctx.strokeStyle = '#7c6340'; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.ellipse(x + 15, y + h / 2, 6, h * 0.43, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(x + w - 15, y + h / 2, 6, h * 0.43, 0, 0, Math.PI * 2); ctx.stroke();
+  const under = ctx.createLinearGradient(0, y + h, 0, y + h + 8);
+  under.addColorStop(0, '#00000030'); under.addColorStop(1, '#00000000');
+  ctx.fillStyle = under;
+  ctx.fillRect(paperLeft, y + h, paperW, 8);
+  ctx.strokeStyle = '#9c825c'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let px = paperLeft; px <= paperRight; px += 10) {
+    const py = y + h + Math.sin(px * 0.09 + G.unroll * 0.4) * 1.4;
+    if (px === paperLeft) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawUnrollEffect() {
+  if (!G.unrollPulse) return;
+  const p = G.unrollPulse;
+  const top = 4 + rollHeight();
+  const dest = clamp(screenY(G.ant.y), top + 60, H - 40);
+  const front = top + (1 - p) * (dest - top);
+  ctx.save();
+  const band = ctx.createLinearGradient(0, front - 20, 0, front + 20);
+  band.addColorStop(0, '#fff5dd00'); band.addColorStop(0.5, '#fff5ddcc'); band.addColorStop(1, '#fff5dd00');
+  ctx.globalAlpha = p * 0.55;
+  ctx.fillStyle = band;
+  ctx.fillRect(paperLeft, front - 20, paperW, 40);
+  ctx.globalAlpha = p * 0.5;
+  ctx.strokeStyle = '#8a7050'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(paperLeft, front); ctx.lineTo(paperRight, front); ctx.stroke();
+  ctx.globalAlpha = p * 0.4;
+  ctx.strokeStyle = '#fff8e0';
+  ctx.beginPath(); ctx.moveTo(paperLeft, front - 2); ctx.lineTo(paperRight, front - 2); ctx.stroke();
+  const fh = 8 + p * 24;
+  const flap = ctx.createLinearGradient(0, top, 0, top + fh);
+  flap.addColorStop(0, '#f2e5c8'); flap.addColorStop(1, '#cdb590');
+  ctx.globalAlpha = p * 0.9;
+  ctx.fillStyle = flap;
+  ctx.beginPath();
+  ctx.moveTo(paperLeft, top);
+  ctx.lineTo(paperRight, top);
+  ctx.lineTo(paperRight, top + fh * 0.45);
+  ctx.quadraticCurveTo(centerX, top + fh * 1.7, paperLeft, top + fh * 0.45);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#9c825c'; ctx.lineWidth = 1;
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -630,6 +684,7 @@ function draw() {
     ctx.fillText(e.text, e.x, screenY(e.y) - (1 - e.life) * 26);
     ctx.restore();
   });
+  drawUnrollEffect();
   drawRoll();
 }
 
