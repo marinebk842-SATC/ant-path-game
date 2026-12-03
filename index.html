@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>개미길 찾기</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #17130f; }
+  body { font-family: "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; display: flex; justify-content: center; }
+  #app { position: relative; width: 100%; max-width: 480px; height: 100%; height: 100dvh; overflow: hidden; box-shadow: 0 0 60px #000; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+  #hud { position: absolute; top: 0; left: 0; right: 0; padding: 10px 14px 12px; background: linear-gradient(#120f0ce8, #120f0c00); pointer-events: none; }
+  .hud-row { display: flex; align-items: center; gap: 10px; }
+  .badge { background: #3b2f20; border: 1px solid #7c6340; color: #f3d79b; border-radius: 4px; padding: 3px 9px; font-size: 12px; font-weight: bold; white-space: nowrap; }
+  .dist-wrap { flex: 1; }
+  .dist-top { display: flex; justify-content: space-between; font-size: 10px; color: #d8c7a6; margin-bottom: 4px; }
+  .bar { height: 7px; background: #0008; border: 1px solid #7c6340; border-radius: 5px; overflow: hidden; }
+  .bar i { display: block; height: 100%; transition: width .2s; }
+  .dist-bar i { background: linear-gradient(90deg,#c9a35c,#f3d79b); }
+  .energy-bar i { background: linear-gradient(90deg,#6ea85c,#b6d96b); }
+  .hud-row.second { margin-top: 8px; }
+  .lives { display: flex; gap: 3px; align-items: center; }
+  .lives svg { width: 17px; height: 17px; }
+  .lives .cap { color: #d8c7a6; font-size: 10px; margin-left: 4px; }
+  .energy-label { font-size: 10px; color: #d8c7a6; white-space: nowrap; }
+  .energy-wrap { flex: 1; }
+
+  #toast { position: absolute; top: 96px; left: 50%; transform: translateX(-50%) translateY(-8px); background: #1c1610ee; border: 1px solid #8c7048; color: #f6e4bd; padding: 8px 16px; border-radius: 20px; font-size: 13px; white-space: nowrap; opacity: 0; transition: opacity .25s, transform .25s; pointer-events: none; max-width: 90%; overflow: hidden; text-overflow: ellipsis; }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  #hint { position: absolute; bottom: 66px; left: 0; right: 0; text-align: center; color: #3f3425; font-size: 12px; font-weight: bold; pointer-events: none; text-shadow: 0 1px 0 #fff5; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #0c0907e8; padding: 24px; }
+  #overlay.hidden { display: none; }
+  .panel { width: 100%; max-width: 360px; background: #efe3c8; color: #2f261a; border: 3px solid #7c6340; border-radius: 10px; padding: 28px 22px; text-align: center; box-shadow: 0 14px 40px #000a; }
+  .panel h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: 3px; color: #4a3620; }
+  .panel h2 { margin: 0 0 12px; font-size: 23px; color: #4a3620; }
+  .panel p { font-size: 13px; line-height: 1.8; color: #5d4c34; margin: 0 0 20px; white-space: pre-line; }
+  .panel .small { font-size: 11px; color: #84745b; margin-top: 14px; }
+  .panel button { width: 100%; display: block; margin: 8px 0; padding: 13px; font: inherit; font-size: 14px; font-weight: bold; color: #f7ecd4; background: #5c4227; border: 1px solid #3d2b18; border-radius: 6px; cursor: pointer; }
+  .panel button:hover { background: #715233; }
+  .panel button.sub { background: transparent; color: #5c4227; border-color: #a8916b; }
+  .panel .row { display: flex; gap: 8px; }
+  .panel .row button { margin: 8px 0; }
+  .stat-line { display: flex; justify-content: space-between; font-size: 13px; border-bottom: 1px dashed #b9a784; padding: 6px 0; }
+  .stat-line b { color: #4a3620; }
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="game"></canvas>
+  <div id="hud">
+    <div class="hud-row">
+      <span class="badge" id="stageBadge">초급</span>
+      <div class="dist-wrap">
+        <div class="dist-top"><span>이동 거리</span><span id="distText">0 / 500cm</span></div>
+        <div class="bar dist-bar"><i id="distBar" style="width:0%"></i></div>
+      </div>
+    </div>
+    <div class="hud-row second">
+      <div class="lives" id="lives"></div>
+      <span class="energy-label">에너지</span>
+      <div class="energy-wrap"><div class="bar energy-bar"><i id="energyBar" style="width:100%"></i></div></div>
+    </div>
+  </div>
+  <div id="toast"></div>
+  <div id="hint">갈라진 길의 입구를 탭하세요</div>
+  <div id="overlay"></div>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const toastEl = document.getElementById('toast');
+const hintEl = document.getElementById('hint');
+const stageBadge = document.getElementById('stageBadge');
+const distText = document.getElementById('distText');
+const distBar = document.getElementById('distBar');
+const energyBar = document.getElementById('energyBar');
+const livesEl = document.getElementById('lives');
+
+const CM = 9;
+const SEG = 90;
+const DIFFS = [
+  { name: '초급', len: 500, maxLife: 6, hazard: 0.03, info: 0, patterns: ['A','S','S','B','S','C','S','S','A','D'] },
+  { name: '중급', len: 100, maxLife: 8, hazard: 0.14, info: 0.30, patterns: ['B','C','D','C','D'] },
+  { name: '상급', len: 100, maxLife: 10, hazard: 0.22, info: 0.42, patterns: ['C','D','C','D','D'] }
+];
+
+let W = 0, H = 0, DPR = 1, paperW = 360, centerX = 0, paperLeft = 0, paperRight = 0;
+let tex = null, G = null, lastT = 0, tNow = 0, toastTimer = 0;
+
+function rnd(a, b) { return a + Math.random() * (b - a); }
+function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+function resize() {
+  const r = canvas.getBoundingClientRect();
+  W = r.width; H = r.height;
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(W * DPR);
+  canvas.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  paperW = Math.min(W * 0.92, 420);
+  centerX = W / 2;
+  paperLeft = centerX - paperW / 2;
+  paperRight = centerX + paperW / 2;
+  makeTexture();
+}
+
+function makeTexture() {
+  tex = document.createElement('canvas');
+  tex.width = 300; tex.height = 300;
+  const c = tex.getContext('2d');
+  c.fillStyle = '#e7d9bb';
+  c.fillRect(0, 0, 300, 300);
+  for (let i = 0; i < 900; i++) {
+    const x = Math.random() * 300, y = Math.random() * 300;
+    c.strokeStyle = Math.random() < 0.5 ? '#c9b69355' : '#fff5dd55';
+    c.lineWidth = rnd(0.3, 0.9);
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x + rnd(2, 12), y + rnd(-1, 1)); c.stroke();
+  }
+  for (let i = 0; i < 60; i++) {
+    c.fillStyle = '#b9a58018';
+    c.beginPath(); c.ellipse(Math.random()*300, Math.random()*300, rnd(3,14), rnd(2,7), Math.random(), 0, Math.PI*2); c.fill();
+  }
+}
+
+function bez(p0, p1, p2, p3, t) {
+  const u = 1 - t;
+  return {
+    x: u*u*u*p0.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*p3.x,
+    y: u*u*u*p0.y + 3*u*u*t*p1.y + 3*u*t*t*p2.y + t*t*t*p3.y
+  };
+}
+
+function buildStage(stageIdx) {
+  const d = DIFFS[stageIdx];
+  const total = Math.round(d.len / 10);
+  const steps = [];
+  for (let i = 0; i < total; i++) {
+    const y = 100 + i * SEG;
+    const isFinal = i === total - 1;
+    let n, blockedCount, direct = false;
+    if (isFinal) { n = 6; blockedCount = 4; }
+    else {
+      const pat = d.patterns[i % d.patterns.length];
+      n = stageIdx === 0 ? 4 : (pat === 'D' ? 5 : (stageIdx === 2 ? 6 : 5));
+      blockedCount = pat === 'S' ? 0 : (pat === 'C' ? 2 : (pat === 'D' ? 2 : 1));
+      blockedCount = Math.min(blockedCount, n - 1);
+      direct = pat === 'B' || pat === 'C';
+    }
+    const order = [];
+    for (let k = 0; k < n; k++) order.push(k);
+    for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(Math.random()*(k+1)); [order[k], order[j]] = [order[j], order[k]]; }
+    const blockedSet = new Set(order.slice(0, blockedCount));
+    const successA = isFinal ? order[0] : -1;
+    const successB = isFinal ? order[1] : -1;
+    const branches = [];
+    for (let k = 0; k < n; k++) {
+      const endX = paperLeft + paperW * (k + 1) / (n + 1) + rnd(-6, 6);
+      const isBlocked = blockedSet.has(k);
+      const isDirect = !isBlocked && !isFinal && direct && k === order[blockedCount];
+      const lenCm = isDirect ? 20 : 10;
+      const targetIdx = isBlocked ? -1 : i + lenCm / 10;
+      let type = isBlocked ? 'blocked' : 'open';
+      if (isFinal && (k === successA || k === successB)) type = 'success';
+      let item = null;
+      if (type === 'open' && !isDirect && Math.random() < 0.75) {
+        const r = Math.random();
+        if (r < 0.55) item = { type: 'life', t: rnd(0.4, 0.7), taken: false };
+        else if (r < 0.75 && stageIdx > 0) item = { type: 'info', t: rnd(0.4, 0.7), taken: false };
+        else item = { type: 'food', kind: pick(['쿠키','사탕','설탕']), gain: pick([4,5,6]), t: rnd(0.4, 0.7), taken: false };
+      }
+      branches.push({ k, endX, type, lenCm, targetIdx, reward: k === successA ? 'life' : (k === successB ? 'energy' : null), item, discovered: isBlocked && false });
+    }
+    steps.push({ idx: i, y, n, branches, reveal: false });
+  }
+  return steps;
+}
+
+function startGame(stageIdx) {
+  G = {
+    stageIdx: stageIdx || 0,
+    steps: [], total: 0, cur: 0,
+    lives: 3, energy: 12, maxEnergy: 15,
+    distance: 0, foods: 0, mode: 'choosing',
+    ant: { x: centerX, y: 100 }, camY: 0,
+    walk: null, revealStep: -1, effects: [],
+    toastT: 0, unroll: 0, cleared: false
+  };
+  loadStage(G.stageIdx);
+  overlay.classList.add('hidden');
+  lastT = performance.now();
+}
+
+function loadStage(idx) {
+  const d = DIFFS[idx];
+  G.stageIdx = idx;
+  G.steps = buildStage(idx);
+  G.total = G.steps.length;
+  G.cur = 0;
+  G.distance = 0;
+  G.revealStep = -1;
+  G.ant.x = centerX;
+  G.ant.y = G.steps[0].y;
+  G.camY = Math.max(0, G.ant.y - H * 0.55);
+  G.mode = 'choosing';
+  G.walk = null;
+  updateHUD();
+  toast(d.name + ' 스테이지 시작! 총 ' + d.len + 'cm', 1800);
+}
+
+function branchGeom(step, br) {
+  const lenPx = br.lenCm * CM;
+  const p0 = { x: centerX, y: step.y };
+  const p1 = { x: centerX + (br.endX - centerX) * 0.12, y: step.y + lenPx * 0.30 };
+  const p2 = { x: br.endX, y: step.y + lenPx * 0.62 };
+  const p3 = { x: br.endX, y: step.y + lenPx };
+  const ty = step.y + lenPx;
+  const m0 = p3;
+  const m1 = { x: br.endX, y: ty + 26 };
+  const m2 = { x: centerX, y: ty + 26 };
+  const m3 = { x: centerX, y: ty };
+  return { p0, p1, p2, p3, m0, m1, m2, m3, lenPx, tap: bez(p0, p1, p2, p3, 0.66) };
+}
+
+function toast(msg, dur) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), dur || 1500);
+}
+
+function addEffect(x, y, text, color) {
+  G.effects.push({ x, y, text, color: color || '#f3d79b', life: 1 });
+}
+
+function updateHUD() {
+  const d = DIFFS[G.stageIdx];
+  stageBadge.textContent = d.name;
+  distText.textContent = Math.round(G.distance) + ' / ' + d.len + 'cm';
+  distBar.style.width = clamp(G.distance / d.len * 100, 0, 100) + '%';
+  energyBar.style.width = clamp(G.energy / G.maxEnergy * 100, 0, 100) + '%';
+  let html = '';
+  for (let i = 0; i < d.maxLife; i++) {
+    const on = i < G.lives;
+    html += '<svg viewBox="0 0 24 24"><path d="M12 21s-8-5.2-8-11a4.6 4.6 0 0 1 8-2.9A4.6 4.6 0 0 1 20 10c0 5.8-8 11-8 11z" fill="' + (on ? '#d8606b' : '#0006') + '" stroke="' + (on ? '#8d333e' : '#7c6340') + '" stroke-width="1"/></svg>';
+  }
+  html += '<span class="cap">' + G.lives + '/' + d.maxLife + '</span>';
+  livesEl.innerHTML = html;
+}
+
+function loseLife(msg, x, y) {
+  G.lives--;
+  addEffect(x, y - 18, msg || '생명 -1', '#ff9b9b');
+  toast(msg || '생명이 1 줄었다!', 1400);
+  updateHUD();
+  if (G.lives <= 0) gameOver();
+}
+
+function chooseBranch(index) {
+  if (!G || G.mode !== 'choosing') return;
+  const step = G.steps[G.cur];
+  const br = step.branches[index];
+  if (!br || br.type === 'blocked' && br.discovered) return;
+  const g = branchGeom(step, br);
+  G.walk = { br, g, phase: 0, t: 0, stepIdx: G.cur, itemDone: false, speed: br.lenCm === 20 ? 0.85 : 1.25 };
+  G.mode = 'walking';
+  hintEl.textContent = '';
+}
+
+function applyItem(item, x, y) {
+  if (!item || item.taken) return;
+  item.taken = true;
+  if (item.type === 'life') {
+    const cap = DIFFS[G.stageIdx].maxLife;
+    if (G.lives < cap) { G.lives++; addEffect(x, y, '생명 +1', '#ffb3b3'); toast('생명력 획득!', 1200); }
+    else { addEffect(x, y, '생명 최대', '#d8c7a6'); toast('생명은 최대치까지 모을 수 있어', 1200); }
+  } else if (item.type === 'food') {
+    G.energy = Math.min(G.maxEnergy, G.energy + item.gain);
+    G.foods++;
+    addEffect(x, y, '에너지 +' + item.gain, '#c7e88a');
+    toast(item.kind + '을(를) 먹었다! 에너지 +' + item.gain, 1200);
+  } else if (item.type === 'info') {
+    G.revealStep = G.walk.br.targetIdx;
+    addEffect(x, y, '길 정보!', '#a8c8ff');
+    toast('개미 친구가 다음 갈래의 막힌 길을 알려줬다!', 1900);
+  }
+  updateHUD();
+}
+
+function finishWalk() {
+  const w = G.walk;
+  const br = w.br;
+  G.distance += br.lenCm;
+  G.energy -= br.lenCm / 10;
+  if (G.energy <= 0) {
+    G.energy = 6;
+    addEffect(G.ant.x, G.ant.y, '기 굶음!', '#ffb3b3');
+    loseLife('에너지가 바닥나 생명 -1', G.ant.x, G.ant.y);
+    if (!G || G.mode === 'gameover') return;
+  }
+  const d = DIFFS[G.stageIdx];
+  if (Math.random() < d.hazard) {
+    const bug = pick(['지렁이', '딱정벌레', '거미']);
+    addEffect(G.ant.x, G.ant.y, bug + '!', '#ff9b9b');
+    loseLife(bug + '와 마주쳐 생명 -1', G.ant.x, G.ant.y);
+    if (!G || G.mode === 'gameover') return;
+  }
+  G.cur = br.targetIdx;
+  G.lastReward = br.reward;
+  G.walk = null;
+  if (G.cur >= G.total || !G.steps[G.cur]) {
+    stageClear();
+    return;
+  }
+  G.ant.x = centerX;
+  G.ant.y = G.steps[G.cur].y;
+  G.mode = 'choosing';
+  hintEl.textContent = '갈라진 길의 입구를 탭하세요';
+  updateHUD();
+}
+
+function stageClear() {
+  const reward = G.lastReward;
+  let rewardText = '';
+  if (reward === 'life') {
+    const cap = DIFFS[G.stageIdx].maxLife;
+    const before = G.lives;
+    G.lives = Math.min(cap, G.lives + 2);
+    rewardText = '생명 +' + (G.lives - before) + ' (최대 ' + cap + ')';
+  } else if (reward === 'energy') {
+    G.energy = G.maxEnergy;
+    rewardText = '에너지 완전 충전!';
+  }
+  updateHUD();
+  G.mode = 'clear';
+  const d = DIFFS[G.stageIdx];
+  const next = G.stageIdx + 1;
+  if (next >= DIFFS.length) {
+    overlay.innerHTML = '<div class="panel"><h2>대왕 개미의 길!</h2><p>모든 스테이지를 통과했다.\n당신은 가장 깊은 굴의 비밀을 찾아낸 개미다.</p>' +
+      '<div class="stat-line"><span>최종 단계</span><b>' + d.name + '</b></div>' +
+      '<div class="stat-line"><span>모은 음식</span><b>' + G.foods + '개</b></div>' +
+      '<div class="stat-line"><span>남은 생명</span><b>' + G.lives + '/' + d.maxLife + '</b></div>' +
+      '<p class="small">보상: ' + rewardText + '</p>' +
+      '<button onclick="startGame(0)">처음부터 다시</button></div>';
+    overlay.classList.remove('hidden');
+  } else {
+    overlay.innerHTML = '<div class="panel"><h2>' + d.name + ' 통과!</h2><p>성공한 길의 보상: <b>' + rewardText + '</b>\n다음은 ' + DIFFS[next].name + ' 스테이지다. length는 1m, 갈래는 더 많아진다.</p>' +
+      '<button onclick="nextStage()">다음 스테이지로</button><button class="sub" onclick="showTitle()">처음으로</button></div>';
+    overlay.classList.remove('hidden');
+  }
+}
+
+function nextStage() { loadStage(G.stageIdx + 1); overlay.classList.add('hidden'); }
+
+function gameOver() {
+  if (!G || G.mode === 'gameover') return;
+  G.mode = 'gameover';
+  overlay.innerHTML = '<div class="panel"><h2>길을 잃었다</h2><p>생명이 모두 닳아버렸다.\n개미굴은 여전히 깊고, 길은 기다린다.</p>' +
+    '<div class="stat-line"><span>도달 거리</span><b>' + Math.round(G.distance) + 'cm</b></div>' +
+    '<div class="stat-line"><span>먹은 음식</span><b>' + G.foods + '개</b></div>' +
+    '<button onclick="startGame(G.stageIdx)">이 스테이지 다시</button><button class="sub" onclick="showTitle()">처음으로</button></div>';
+  overlay.classList.remove('hidden');
+}
+
+function showTitle() {
+  overlay.innerHTML = '<div class="panel"><h1>개미길 찾기</h1><p>돌돌 말린 종이 위에 연필로 그려진 개미굴.\n갈라진 길을 탭하면 개미가 걸어가고 종이가 풀린다.\n막힌 길은 생명 1을 쓰고 다시 갈 수 있다.\n음식은 에너지를, 곤충은 생명을 빼앗는다.</p>' +
+    '<button onclick="startGame(0)">초급부터 시작</button><button class="sub" onclick="startGame(1)">중급부터 시작</button><button class="sub" onclick="startGame(2)">상급부터 시작</button>' +
+    '<p class="small">최대 생명: 초급 6 / 중급 8 / 상급 10</p></div>';
+  overlay.classList.remove('hidden');
+}
+
+function update(dt) {
+  if (!G) return;
+  if (G.mode === 'blocked') {
+    const w = G.walk;
+    w.back += dt * 1.6;
+    const t = Math.max(0, 1 - w.back);
+    const p = bez(w.g.p0, w.g.p1, w.g.p2, w.g.p3, t);
+    G.ant.x = p.x; G.ant.y = p.y;
+    const target = Math.max(0, G.ant.y - H * 0.52);
+    G.camY += (target - G.camY) * Math.min(1, dt * 9);
+    if (w.back >= 1) {
+      G.ant.x = centerX;
+      G.ant.y = G.steps[w.stepIdx].y;
+      G.walk = null;
+      G.mode = 'choosing';
+      hintEl.textContent = '갈라진 길의 입구를 탭하세요';
+    }
+    return;
+  }
+  if (G.mode !== 'walking') {
+    G.effects.forEach(e => e.life -= dt * 0.9);
+    G.effects = G.effects.filter(e => e.life > 0);
+    return;
+  }
+  const w = G.walk;
+  w.t += dt * w.speed;
+  if (w.phase === 0) {
+    const g = w.g;
+    const t = Math.min(w.t, 1);
+    const p = bez(g.p0, g.p1, g.p2, g.p3, t);
+    G.ant.x = p.x; G.ant.y = p.y;
+    if (w.br.item && !w.itemDone && t >= w.br.item.t) {
+      w.itemDone = true;
+      applyItem(w.br.item, p.x, p.y - 10);
+    }
+    if (w.t >= 1) {
+      if (w.br.type === 'blocked') {
+        w.br.discovered = true;
+        loseLife('막힌 길! 생명 1을 쓰고 되돌아온다', G.ant.x, G.ant.y);
+        if (!G || G.mode === 'gameover') return;
+        G.mode = 'blocked';
+        w.back = 0;
+      } else {
+        w.phase = 1; w.t = 0;
+      }
+    }
+  } else if (w.phase === 1) {
+    const g = w.g;
+    const t = Math.min(w.t, 1);
+    const p = bez(g.m0, g.m1, g.m2, g.m3, t);
+    G.ant.x = p.x; G.ant.y = p.y;
+    if (w.t >= 1) finishWalk();
+  }
+  const target = Math.max(0, G.ant.y - H * 0.52);
+  G.camY += (target - G.camY) * Math.min(1, dt * 9);
+  G.unroll += dt * w.speed * 30;
+  G.effects.forEach(e => e.life -= dt * 0.9);
+  G.effects = G.effects.filter(e => e.life > 0);
+}
+
+function drawPaper() {
+  ctx.fillStyle = '#211a13';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#1a140f';
+  ctx.fillRect(0, 0, paperLeft - 8, H);
+  ctx.fillRect(paperRight + 8, 0, W - paperRight, H);
+  ctx.save();
+  const pat = ctx.createPattern(tex, 'repeat');
+  ctx.translate(0, -((G.camY % 300) + 300) % 300);
+  ctx.fillStyle = pat;
+  ctx.fillRect(0, 0, W, H + 320);
+  ctx.restore();
+  ctx.fillStyle = '#00000018';
+  ctx.fillRect(paperLeft - 10, 0, 10, H);
+  ctx.fillRect(paperRight, 0, 10, H);
+  ctx.strokeStyle = '#b7a17d66';
+  ctx.lineWidth = 1;
+  for (let y = -((G.camY % 240) + 240) % 240; y < H; y += 240) {
+    ctx.beginPath(); ctx.moveTo(paperLeft, y); ctx.lineTo(paperRight, y + rnd(-1, 1)); ctx.stroke();
+  }
+}
+
+function pencilLine(pts, width, alpha) {
+  ctx.lineWidth = width;
+  ctx.strokeStyle = 'rgba(58,48,36,' + alpha + ')';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.stroke();
+}
+
+function drawBranch(step, br) {
+  const g = branchGeom(step, br);
+  const y0 = step.y - G.camY;
+  if (y0 > H + 220 || y0 < -260) return;
+  const pts = [];
+  for (let i = 0; i <= 22; i++) {
+    const p = bez(g.p0, g.p1, g.p2, g.p3, i / 22);
+    pts.push({ x: p.x + Math.sin(i * 2.3 + br.k) * 0.6, y: p.y - G.camY });
+  }
+  pencilLine(pts, br.type === 'success' ? 4.5 : 3.6, br.type === 'success' ? 0.95 : 0.8);
+  pencilLine(pts.map(p => ({ x: p.x + 1.6, y: p.y + 1 })), 1, 0.25);
+  if (br.type === 'blocked' && br.discovered) {
+    const e = g.p3;
+    const ex = e.x, ey = e.y - G.camY;
+    ctx.strokeStyle = '#9b3f42'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(ex - 12, ey - 12); ctx.lineTo(ex + 12, ey + 12); ctx.moveTo(ex + 12, ey - 12); ctx.lineTo(ex - 12, ey + 12); ctx.stroke();
+    pencilLine([{x:ex-14,y:ey},{x:ex+14,y:ey}], 2, 0.6);
+  } else if (br.type === 'blocked') {
+    const e = g.p3;
+    pencilLine([{x:e.x-14,y:e.y-G.camY},{x:e.x+14,y:e.y-G.camY}], 2.4, 0.75);
+  } else {
+    const pts2 = [];
+    for (let i = 0; i <= 16; i++) { const p = bez(g.m0, g.m1, g.m2, g.m3, i / 16); pts2.push({ x: p.x, y: p.y - G.camY }); }
+    pencilLine(pts2, 3.2, 0.7);
+    if (br.type === 'success' && G.mode === 'choosing') {
+      ctx.save();
+      ctx.globalAlpha = 0.5 + 0.4 * Math.sin(tNow * 4 + br.k);
+      ctx.fillStyle = '#e8bf5c';
+      ctx.beginPath(); ctx.arc(g.tap.x, g.tap.y - G.camY, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+    if (br.item && !br.item.taken) drawItem(br.item, g, br);
+  }
+  if (step.reveal && br.type === 'blocked' && G.revealStep === step.idx) {
+    const e = g.p3;
+    ctx.strokeStyle = '#d05050'; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(e.x - 11, e.y - G.camY - 11); ctx.lineTo(e.x + 11, e.y - G.camY + 11); ctx.moveTo(e.x + 11, e.y - G.camY - 11); ctx.lineTo(e.x - 11, e.y - G.camY + 11); ctx.stroke();
+  }
+  if (G.mode === 'choosing' && G.cur === step.idx && br.type !== 'blocked') {
+    const t = g.tap;
+    const py = t.y - G.camY;
+    if (py > -20 && py < H + 20) {
+      const pulse = 10 + Math.sin(tNow * 4 + br.k) * 2;
+      ctx.strokeStyle = '#5c422799'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(t.x, py, pulse, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#3f342266';
+      ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(String(br.k + 1), t.x, py + 4);
+    }
+  }
+}
+
+function drawItem(item, g, br) {
+  const p = bez(g.p0, g.p1, g.p2, g.p3, item.t);
+  const x = p.x, y = p.y - G.camY;
+  ctx.save();
+  if (item.type === 'life') {
+    ctx.fillStyle = '#d8606b'; ctx.strokeStyle = '#8d333e'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y + 7); ctx.bezierCurveTo(x - 12, y - 2, x - 6, y - 11, x, y - 5); ctx.bezierCurveTo(x + 6, y - 11, x + 12, y - 2, x, y + 7);
+    ctx.fill(); ctx.stroke();
+  } else if (item.type === 'info') {
+    ctx.fillStyle = '#4d6d8c';
+    ctx.beginPath(); ctx.ellipse(x, y, 4, 6, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#fff5dd'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('?', x, y - 10);
+  } else {
+    if (item.kind === '사탕') {
+      ctx.fillStyle = '#e07a86';
+      ctx.beginPath(); ctx.roundRect(x - 7, y - 5, 14, 10, 4); ctx.fill();
+      ctx.strokeStyle = '#a94a56'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x - 7, y); ctx.lineTo(x - 11, y - 4); ctx.moveTo(x + 7, y); ctx.lineTo(x + 11, y + 4); ctx.stroke();
+    } else if (item.kind === '설탕') {
+      ctx.fillStyle = '#f4f0e2'; ctx.strokeStyle = '#b5ab90';
+      for (let i = 0; i < 3; i++) {
+        const dx = (i - 1) * 5;
+        ctx.beginPath(); ctx.moveTo(x + dx, y - 5); ctx.lineTo(x + dx + 4, y + 4); ctx.lineTo(x + dx - 4, y + 4); ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = '#b98a54'; ctx.strokeStyle = '#7c5830'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#6d4a28';
+      for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(x + Math.cos(i*1.7)*3.5, y + Math.sin(i*1.7)*3.5, 1.2, 0, Math.PI*2); ctx.fill(); }
+    }
+  }
+  ctx.restore();
+}
+
+function drawAnt(x, y, angle, scale) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.scale(scale, scale);
+  ctx.strokeStyle = '#2b1c12'; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
+  for (let s = -1; s <= 1; s++) {
+    const bx = s * 5;
+    for (let i = 0; i < 3; i++) {
+      const ly = (i - 1) * 4;
+      ctx.beginPath(); ctx.moveTo(bx, ly); ctx.lineTo(bx + s * 7, ly - 5 + i * 5); ctx.stroke();
+    }
+  }
+  ctx.strokeStyle = '#2b1c12'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(-8, -3); ctx.quadraticCurveTo(-15, -10, -18, -13); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-8, 3); ctx.quadraticCurveTo(-15, 10, -18, 13); ctx.stroke();
+  ctx.fillStyle = '#3a2418'; ctx.strokeStyle = '#20130c'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.ellipse(9, 0, 7, 5.5, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(0, 0, 4.2, 3.6, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(-9, 0, 4.5, 4, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#f0d9a0';
+  ctx.beginPath(); ctx.arc(-11, -1.5, 1, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+function drawRoll() {
+  const y = H - 34;
+  const w = paperW + 34;
+  const x = centerX - w / 2;
+  ctx.save();
+  ctx.fillStyle = '#3a2a1a';
+  ctx.fillRect(x - 4, y - 3, w + 8, 48);
+  const grad = ctx.createLinearGradient(0, y, 0, y + 42);
+  grad.addColorStop(0, '#f2e5c8'); grad.addColorStop(0.5, '#d8c39c'); grad.addColorStop(1, '#9c825c');
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.roundRect(x, y, w, 40, 20); ctx.fill();
+  ctx.strokeStyle = '#7c6340'; ctx.lineWidth = 1.5;
+  for (let i = 0; i < 4; i++) {
+    const off = (G.unroll * 0.12 + i * 7) % 28;
+    ctx.globalAlpha = 0.5;
+    ctx.beginPath(); ctx.ellipse(x + 18 + off, y + 20, 3 + i, 18, 0, 0, Math.PI*2); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+function draw() {
+  if (!G) return;
+  drawPaper();
+  const lo = Math.max(0, Math.floor(G.camY / SEG) - 2);
+  const hi = Math.min(G.total - 1, Math.ceil((G.camY + H) / SEG) + 3);
+  for (let i = lo; i <= hi; i++) {
+    const s = G.steps[i];
+    if (!s) continue;
+    s.reveal = i === G.revealStep;
+    const cy = s.y - G.camY;
+    if (cy > -40 && cy < H + 40) {
+      ctx.fillStyle = '#4a3b2a';
+      ctx.beginPath(); ctx.arc(centerX, cy, 7, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#e7d9bb';
+      ctx.beginPath(); ctx.arc(centerX, cy, 3.5, 0, Math.PI*2); ctx.fill();
+    }
+    s.branches.forEach(b => drawBranch(s, b));
+  }
+  let ang = 0;
+  if (G.mode === 'walking') {
+    const w = G.walk;
+    const g = w.g;
+    const cur = Math.min(w.t, 1);
+    const p = w.phase === 0 ? bez(g.p0, g.p1, g.p2, g.p3, cur) : bez(g.m0, g.m1, g.m2, g.m3, cur);
+    const pPrev = w.phase === 0 ? bez(g.p0, g.p1, g.p2, g.p3, Math.max(0, cur - 0.03)) : bez(g.m0, g.m1, g.m2, g.m3, Math.max(0, cur - 0.03));
+    ang = Math.atan2(p.y - pPrev.y, p.x - pPrev.x) || 0;
+  }
+  drawAnt(G.ant.x, G.ant.y - G.camY, ang, 1.15);
+  G.effects.forEach(e => {
+    ctx.save();
+    ctx.globalAlpha = clamp(e.life, 0, 1);
+    ctx.fillStyle = e.color;
+    ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(e.text, e.x, e.y - G.camY - (1 - e.life) * 26);
+    ctx.restore();
+  });
+  drawRoll();
+}
+
+function loop(t) {
+  const dt = Math.min(0.05, (t - lastT) / 1000);
+  lastT = t;
+  tNow = t / 1000;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+canvas.addEventListener('pointerdown', e => {
+  if (!G || G.mode !== 'choosing') return;
+  const r = canvas.getBoundingClientRect();
+  const x = e.clientX - r.left, y = e.clientY - r.top;
+  const step = G.steps[G.cur];
+  if (!step) return;
+  let best = -1, bestD = 34;
+  step.branches.forEach((b, i) => {
+    if (b.type === 'blocked' && b.discovered) return;
+    const g = branchGeom(step, b);
+    const tx = g.tap.x, ty = g.tap.y - G.camY;
+    const d = Math.hypot(x - tx, y - ty);
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  if (best >= 0) chooseBranch(best);
+});
+
+window.addEventListener('resize', resize);
+resize();
+showTitle();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
